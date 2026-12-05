@@ -94,6 +94,7 @@ WEIGHT_SPECS.update(
         "joint_acc_weight": "joint_acc",
         "joint_limit_weight": "joint_limit",
         "undesired_contacts_weight": "undesired_contacts",
+        "table_penetration_weight": "table_penetration",
         "windup_x_recovery_weight": "windup_x_recovery",
         "rally_heading_debt_weight": "rally_heading_debt",
         "ready_deadline_weight": "ready_deadline",
@@ -138,6 +139,9 @@ _add_float_params("racket_exact_position_debt", "racket_exact_position_debt", {
     "margin": "margin", "huber_scale": "huber_scale", "window_s": "window_s",
 })
 _add_float_params("racket_velocity", "racket_velocity", {"tail_blend": "tail_blend"})
+_add_float_params("table_penetration", "table_penetration", {
+    "body_margin": "body_margin", "racket_margin": "racket_margin", "slab_depth": "slab_depth",
+})
 _add_bool_params("hold_ready", "hold_ready", {"include_ang_vel": "include_ang_vel"})
 _add_bool_params("hold_upper_pose_imitation", "hold_upper_pose_imitation", {"fixed_task_reference": "fixed_task_reference"})
 _add_bool_params("foot_orientation", "foot_orientation", {"hold_gate": "hold_gate"})

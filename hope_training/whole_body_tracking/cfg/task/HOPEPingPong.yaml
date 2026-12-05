@@ -174,6 +174,10 @@ rewards:
   joint_acc_weight: -2.5e-07
   joint_limit_weight: -10.0
   undesired_contacts_weight: -0.1
+  table_penetration_weight: -10.0
+  table_penetration_body_margin: 0.04
+  table_penetration_racket_margin: 0.075
+  table_penetration_slab_depth: 0.15
   windup_x_recovery_weight: -0.4
   windup_x_recovery_x_margin: 0.02
   windup_x_recovery_x_std: 0.05
