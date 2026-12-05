@@ -1,0 +1,48 @@
+---
+description: HOPE project map, doc authority, environments, and hard boundaries
+alwaysApply: true
+---
+
+# HOPE — project rules
+
+HOPE is the Hitch Open Ping-Pong Embodied AI stack for the **Agibot A3**:
+Isaac Lab training → no-spin planner → native C++ deploy (`a3_pingpong`).
+
+## Doc authority
+
+Markdown is often stale. Prefer shipped code over any doc when they disagree.
+
+1. Shipped code (what actually builds and runs)
+2. `docs/POLICY_INTERFACE.md`, `docs/PLANNER_INTERFACE.md`, `docs/interfaces/` — useful contracts, verify against code
+3. Task guides under `docs/` and root `HOPE_*_Reference_Setup.md` / `REFERENCE_DOCS.md` — orientation only
+
+Start orientation at `README.md`. Do not invent APIs, and do not treat a doc as current without checking the code it describes.
+
+## Layer map (edit the right tree)
+
+| Path | Role |
+|------|------|
+| `hope_training/` | Isaac Lab / `HitterPingPong` / ONNX export |
+| `hope_ws/` | Planner, bringup, msgs, calibration tools |
+| `NatNet2ROS2/`, `VRPN2ROS2/` | Independent mocap adapters — build separately |
+| `a3_deploy/` | Native C++ runner + MuJoCo/AimRT sim fork |
+| `apps/a3_mujoco_serve/` | Deterministic serve / CSV path |
+| `agibot/` | Vendor-provided A3 materials — treat as upstream |
+| `configs/` | Shared no-spin ball physics (venue fits) |
+| `foxglove/` | Operator console / relays |
+
+## Environments
+
+- Training / Isaac: Distrobox `grasping` (pinned Isaac Sim 5.1 / Lab / PyTorch) — see `docs/DISTROBOX_SETUP.md`
+- ROS / C++ / MuJoCo: Distrobox `hope` (Ubuntu 24.04, ROS 2 Jazzy)
+- Do not casually upgrade pinned packages during setup; treat upgrades as migrations
+
+## Hard boundaries
+
+- Supported robot line: **A3, 31 DOF**, deploy obs contract **`hitter_pure` (110 → 31 @ 50 Hz)**
+- Production planner: **`hope_planner_cpp`**. `hope_planner` (Python) is `COLCON_IGNORE` / offline oracle only — do not wire it into production bringup
+- Published ball command stays **no-spin**; spin shadow is diagnostics only
+- Station-anchored base (fixed hit plane by default) — no free locomotion / gait
+- Prefer matching venue physics across training, planner, fake-ball, and eval (`configs/ball_physics*.yaml`)
+- Do not hand-edit deploy-side `default_q` / scales / clamps; change training and **re-export** ONNX + `policy.deploy.json`
+- Prefer minimal diffs; do not rewrite vendor trees under `agibot/` unless the task is explicitly about them

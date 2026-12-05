@@ -1,0 +1,30 @@
+---
+description: HOPE A3 Console connection, button gates, and robot-stop behavior
+alwaysApply: false
+---
+
+# Foxglove control panel
+
+Command blocks live in `.cursor/skills/setup-hope-a3-console/` and `.cursor/skills/run-hope-a3-console/`. This rule is the invariants. Do not move the robot until the user asks for that step. The physical E-stop is the abort.
+
+## Connection
+
+- Attended control is the HDU bridge `ws://<HDU>:8766` with subprotocol `foxglove.sdk.v1`. Port 8765 is the fleet monitor. Do not control through it.
+- WSL cannot route to a Windows Mobile Hotspot. Learn the HDU address; do not reuse an old one. SSH with Windows OpenSSH. On the HDU, ROS 2 Jazzy and `ROS_DOMAIN_ID=232`. Do not source `/etc/hope-foxglove/network.env`; bare IP lines execute as commands.
+- From WSL, run `.cursor/skills/run-hope-a3-console/scripts/wsl_foxglove_relay.py ROBOT_IP`. It listens on `127.0.0.1:8766`. Windows Python dials back into WSL, then to the robot. Do not bridge with a Windows process stdin/stdout. That pipe stalls for about 9 seconds and the console flickers, because `/hope/runner/alive` must arrive at least every 1.5 s. The robot publishes it every 200 ms.
+- Do not invent `HOPE_MOTIVE_INTERFACE_IP`. For a Kernel session, do not change `config.json` IPs or `ROS_STATIC_PEERS`. Kernel start skips laptop SSH, the base relay, and the Planner. When lifecycle Auto-dock is on, Kernel start keeps laptop mocap and the base-pose relay and still skips the Planner. Recording still needs the `22222` reverse tunnel.
+
+## Button gates
+
+A disabled button ignores the click. `runnerFresh` is `/hope/runner/alive` true and newer than 1.5 s. When it is stale, the next step falls back to Stand.
+
+- Upload CSV, Kernel/OptiTrack, and Use built-in CSV require lifecycle `STOPPED`, a fresh field status, no field op in progress, an unedited confirmed config, and revision > 0. The server rejects those ops with `stop the Runner lifecycle before changing mode, CSV or calibration`. The file applies on the next START. E-stop, Stand, and Passive leave the lifecycle `RUNNING`.
+- `SERVER` is accepted only in `PASSIVE` or `PD_STAND`, and only when the command fault is clear. Start to Serve (`/hope/runner/prepare_serve`) also requires a fresh usable runner, serve capability, role `SERVER`, mode `PD_STAND` or `MOTION`, and serve state `IDLE`, `COMPLETE`, or `ABORTED`.
+- Serve · Play (`/hope/runner/ready_to_serve`) requires `WAIT_READY_TO_SERVE`. Ready stays disabled while the role is `SERVER`. Another cycle is Start to Serve, not Serve · Play.
+- The software E-stop latch is written before vendor I/O. Reset (`/hope/safety/reset_software_estop`) clears only that latch: no motion, and it does not release a hardware stop. `hope_monitor` drops its own mode publishes while latched. Console runner actions go through `hope_command_proxy`, which does not read the latch, so a red E-STOP ASSERTED badge does not by itself disable Stand or Serve.
+
+## Stopping
+
+Closing Foxglove does not stop the runner. `PD_STAND` keeps holding the robot. Support it before START (the runner comes up in `PASSIVE` and vendor support drops) and before Runner Passive or KILL ALL & COLLECT. Do not press those two unless the user asks. Both can drop support immediately. Only KILL ALL & COLLECT reaching `STOPPED` ends the managed session.
+
+The console is a React panel. It does not need WebGL. A hardware-acceleration banner, and a 3D panel added by `layout.addPanel` on mount, are expected. Close that panel. Do not chase WebGL. Foxglove cloud-sync overwrites a layout file while the app is open.

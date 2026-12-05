@@ -1,0 +1,42 @@
+---
+description: Planner, ROS wire contracts, and hope_ws conventions
+globs: hope_ws/**/*,docs/PLANNER_INTERFACE.md,docs/interfaces/ros_topics.md,NatNet2ROS2/**/*,VRPN2ROS2/**/*
+alwaysApply: false
+---
+
+# Planner & ROS wire
+
+Authoritative: `docs/PLANNER_INTERFACE.md`, `docs/interfaces/ros_topics.md`.
+
+## Production path
+
+```text
+mocap → /poses (Ball @ index 0)
+  → hope_ball_flight_packetizer → /ball/flight_packet
+  → hope_planner_cpp
+  → /racket/command (tooling) + /racket/command_flat (hardware)
+  → a3_pingpong --planner (+ /a3/base_pose_flat)
+```
+
+- Build `NatNet2ROS2` / `VRPN2ROS2` **separately** from `hope_ws`
+- Bringup: `ros2 launch hope_bringup hope_bringup.launch.py` (`use_fake_ball:=true` for smoke)
+- Side selection (forehand/backhand) is **inside the C++ planner** with hysteresis; side is wire-only
+
+## Flat hardware schemas (schema tag in `[0]`)
+
+- `/racket/command_flat` schema **2** (19 doubles) — layout pinned in
+  `a3_deploy/.../include/a3_pingpong/pp_planner_input.hpp`
+- `/a3/base_pose_flat` schema **2** (16 doubles) — from `hope_base_pose_flat_relay`
+- Prefer `std_msgs` flats on the robot MU path (no custom rosidl in aarch64 cross-build)
+
+## Physics & scope
+
+- No-spin state `[x,y,z,vx,vy,vz]` + gravity/drag/bounce from `configs/ball_physics*.yaml`
+- Keep planner / fake-ball / training / eval constants aligned
+- Spin shadow (`spin_shadow_enabled`, default false) must not alter the published command
+- Default hit plane is **fixed** (`x_hit_follow_robot: false`)
+
+## Python planner
+
+`hope_ws/src/hope_planner` is offline numerical reference only (`COLCON_IGNORE`).
+Do not launch it or add it to production colcon builds.

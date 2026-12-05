@@ -1,0 +1,36 @@
+---
+description: Native A3 deploy runner, MuJoCo rehearsal, and C++ style
+globs: a3_deploy/**/*,apps/a3_mujoco_serve/**/*,docs/RUN_ON_AGIBOT.md,docs/MODEL_21800.md
+alwaysApply: false
+---
+
+# A3 deploy & simulation
+
+Authoritative: `docs/RUN_ON_AGIBOT.md`, `docs/MODEL_21800.md`.
+
+## Two runners, two roles
+
+| Role | Path |
+|------|------|
+| Hardware / Gate 3 | C++ `a3_pingpong` under `a3_deploy/a3_deploy_example/src/a3/a3_deploy_onnx_ref/` |
+| MuJoCo / reference harness | Python `a3_deploy/.../reference/` (`a3_deploy_onnx_ref_pingpong`) |
+
+Do not treat the Python reference as the hardware control path.
+
+## Contracts the runner enforces
+
+- Fail-closed ONNX metadata + `policy.deploy.json` (contract name, defaults, scales, limits)
+- Cross-check limits vs `pp_joint_limits.hpp` / official A3 URDF
+- Planner mode consumes schema-tagged flats (`pp_planner_input.hpp`), not custom msgs on MU
+- Freshness uses local monotonic receipt age; convert absolute strike deadline once into receiver monotonic time
+
+## Safety / ops mindset
+
+- Vendor motor protection, timeouts, and e-stop stay the backend’s job — do not bypass in policy code
+- Evaluating a trained policy uses `./run_gate3.sh`. Follow `.cursor/skills/evaluate-trained-policy/SKILL.md`
+- `apps/a3_mujoco_serve/` is the self-contained deterministic serve/CSV contribution — keep it isolatable
+
+## C++ style (deploy / AimRT trees)
+
+Follow local `.clang-format` (2-space indent, column 120, `PointerAlignment: Left`).
+Keep schema layouts and joint maps in the pinned headers; avoid silent layout drift.

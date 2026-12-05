@@ -1,0 +1,38 @@
+---
+description: World frames, z-offset, calibration, and clock sync discipline
+globs: hope_ws/**/*,mocap/**/*,calibration/**/*,foxglove/**/*,docs/interfaces/frames.md,docs/OPTITRACK.md,agibot/ntp_sync/**/*
+alwaysApply: false
+---
+
+# Frames, calibration, time
+
+Authoritative: `docs/interfaces/frames.md`, `mocap/README.md`, adapter READMEs.
+
+## World frame `table_p1_to_p2_v1`
+
+Pinned in `hope_ws/src/hope_bringup/config/hope_world_frame.yaml`:
+
+- +x P1 → P2, +y left (P1 view), +z up; **z = 0 is table surface**
+- Floor at `z = -0.76` m; net at `x = 1.37` m
+- Competition bodies: `Ball`, `P1`, `P2` (`Table` = calibration only)
+
+## `policy_z_offset` (0.76)
+
+Mocap/table z=0 at surface; policy/training z=0 at floor.
+Add `planner.policy_z_offset` **exactly once** in the planner/relay layer.
+Never apply twice; never omit when converting table → policy quantities.
+
+## Calibration
+
+- Production: `p1_marker_cad_calibrator` → atomic `calibration/p1_to_pelvis.json`
+- Robot consumes `/a3/base_pose_flat` only — never the JSON
+- Use **one** calibration route (CAD registration **or** legacy pose-pair), never both
+- Do not hand-type identity transforms; keep receipts under `hope_ws/calibration_receipts/`
+
+## Clocks
+
+- Adapter host and robot must share the same approved NTP (or equivalent) before live mocap control
+- Matching message types / plausible stamps ≠ synchronized clocks
+- NatNet: Motive QPC → adapter mapping; do not use Motive Windows wall clock as authority
+- VRPN: server host must already be NTP-disciplined (wire carries Unix `timeval`)
+- A3 path: Chrony on HDU + supervised HDU→MDU PTP (`agibot/ntp_sync/`)

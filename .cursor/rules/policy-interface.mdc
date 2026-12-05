@@ -1,0 +1,37 @@
+---
+description: Policy observation/action contract and training/export rules
+globs: hope_training/**/*.{py,yaml,yml},a3_deploy/**/*.{hpp,cpp,py,yaml,yml},docs/POLICY_INTERFACE.md,docs/interfaces/policy_io.md,docs/interfaces/joint_order.md
+alwaysApply: false
+---
+
+# Policy interface (`hitter_pure`)
+
+Authoritative: `docs/POLICY_INTERFACE.md`. Named contracts live in
+`hope_training/.../tasks/tracking/actor_observation_contract.py`.
+
+## Deploy contract (default)
+
+- Obs: `float32[110]` — no observation normalization
+- Action: `float32[31]` raw residual → `q_des = default_q + raw_action * action_scale` (then clamp)
+- Rate: **50 Hz**; ONNX `observation[1,110] -> raw_action[1,31]`
+- Joint order: `hope_training/config/joint_order_agibot_a3.yaml` (must match training / ONNX / SDK)
+- Head joints (idx 3, 4) are **passive** at runtime
+- **No `swing_side` in the actor obs** — planner publishes `swing_sign`; runner engage uses it
+
+## Do / don't
+
+```text
+✅ Change contract via registry + hope_observations.py + task YAML + runner assembly
+✅ Stamp contract name in ONNX metadata; loaders fail closed on mismatch
+✅ Task Hydra YAML overrides Python env-cfg when both set a field
+❌ Scatter magic 110/31 constants or invent a new layout without updating deploy
+❌ Hand-edit runner defaults to “fix” a policy — re-export instead
+❌ Put ball state or spin into the actor observation for the deploy line
+```
+
+## Training entry points
+
+- Task: `HOPEPingPong` / gym `HOPE-HitterPingPong-AgibotA3-v0`
+- Motions: `hope_training/motions/preprocessed/hope_{forehand,backhand}.npz`
+- Extend via `docs/EXTENDING_HOPE_PINGPONG.md` and `docs/REPLACE_MOTIONS.md`
+- Eval ladder: Isaac `evaluate.py` → `mujoco_eval_onnx.py` → closed-loop planner → hardware

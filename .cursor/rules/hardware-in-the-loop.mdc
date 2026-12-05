@@ -1,0 +1,13 @@
+---
+description: Hardware-in-the-loop validation without moving the A3
+alwaysApply: false
+---
+
+# Hardware-in-the-loop
+
+When the user asks for hardware in the loop, HIL, a dock soak, shadow dock, or a dry-run auto-dock check on the robot, read `.cursor/skills/validate-hardware-in-the-loop/SKILL.md` and follow it.
+
+- Default is the dry-run soak: real MDU Runner with `--auto-dock --dry-run`, synthetic schema-2 mocap from the HDU. The robot must not move.
+- No lifecycle start. Do not touch `agibot_pm`. No `--planner`.
+- Laptop Wi-Fi to the HDU is too slow for a 500 Hz joint plant loop. Measure RTT before plant HIL; stop if it cannot support 500 Hz.
+- A soak or plant pass is not clearance to walk the physical robot.

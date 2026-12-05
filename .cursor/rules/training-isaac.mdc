@@ -1,0 +1,40 @@
+---
+description: Isaac Lab training extension, Hydra tasks, and ball-physics fits
+globs: hope_training/**/*,configs/ball_physics*.yaml,configs/incoming_ball*.yaml,docs/TRAIN_POLICY.md,docs/EXTENDING_HOPE_PINGPONG.md,docs/REPLACE_MOTIONS.md
+alwaysApply: false
+---
+
+# Training (`hope_training`)
+
+Authoritative: `docs/TRAIN_POLICY.md`, `docs/EXTENDING_HOPE_PINGPONG.md`.
+
+## Task composition
+
+- Hydra tasks: `hope_training/whole_body_tracking/cfg/task/`
+- Shipped recipe: `HOPEPingPong.yaml` — **YAML wins** over Python env-cfg when both set a value
+- New experiments: `defaults: [HOPEPingPong, _self_]` then override
+- Base dataclasses: `.../tasks/tracking/config/agibot_a3/hope_env_cfg.py`
+- Run via pinned env helpers (`setup_train_env.sh`, `hope_isaac_py`) — see `QUICKSTART_A3_ISAAC.md`
+
+## Extension points (edit these, not random copies)
+
+| Concern | Location |
+|---------|----------|
+| Obs contract registry | `tasks/tracking/actor_observation_contract.py` |
+| Obs terms | `tasks/tracking/mdp/hope_observations.py` |
+| Rewards | `mdp/hope_rewards.py` + task YAML weights |
+| Actions / clamp | `mdp/hope_actions.py` |
+| Geometry from ball config | `tasks/table_tennis/geometry.py` |
+| A3 articulation | `robots/agibot_a3.py` |
+| Asset prep | `scripts/prepare_a3_isaac_asset.py` |
+
+## Motions & physics
+
+- Public clips: `motions/preprocessed/hope_{forehand,backhand}.npz` (+ YAML sidecars)
+- Replace via `docs/REPLACE_MOTIONS.md` — do not invent a new `.npz` schema
+- Ball fits: `hope_training/ball_physics_fit/` → write constants into `configs/`; all consumers must match
+- Respect venue validity envelopes noted in `configs/ball_physics_venue.yaml` (do not extrapolate silently)
+
+## Out of scope here
+
+Free locomotion, motion retiming/TOPP, opponent adaptation, and spin-aware **planning** are roadmap non-goals unless explicitly requested.

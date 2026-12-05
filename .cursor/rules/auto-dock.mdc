@@ -1,0 +1,15 @@
+---
+description: Serve-pose auto-dock target, phases, and Kernel mocap gate
+globs: a3_deploy/**/pp_dock_controller.hpp,a3_deploy/**/dock.yaml,a3_deploy/**/sim_auto_dock_mujoco.py,a3_deploy/**/a3_pingpong_main.cpp,foxglove/**/dockStatus.ts,foxglove/**/hope_lifecycle_core.py
+alwaysApply: false
+---
+
+# Auto-dock
+
+Dock walks to the serve pelvis pose in the `table_p1_to_p2_v1` frame. The numbers are in `a3_deploy/a3_deploy_example/assets/a3_runtime/dock/dock.yaml`. The shipped target is `(-0.50, -0.7625, yaw 0)`.
+
+`PpDockController` is header-only. The Runner and `sim_auto_dock_mujoco.py` both call it. Dock mode drives `PpHumanLikePolicy` from `/a3/base_pose_flat`. It does not change kernel localization or the receive policy.
+
+Phases are `ENTRY`, `ALIGN`, `SETTLE`, `VERIFY`, then `DONE` or `FAILED`. With Auto-dock on, `PD_STAND` holds HumanLike at zero velocity, and Reposition does not reset that policy. Outside the approach radius the walk faces the target point before the final yaw. The command is cut at the capture band; done is the wider tolerance. A start farther than 3.0 m is rejected. The dock budget is 45 s. Any heading is a valid start.
+
+Kernel start keeps laptop mocap and the base-pose relay only when the lifecycle Auto-dock setting is `on`. The Planner stays off. Commands for the simulator and the attended hardware order are in `.cursor/skills/test-auto-dock/SKILL.md`. Dry-run and plant hardware-in-the-loop (no robot motion) are in `.cursor/skills/validate-hardware-in-the-loop/SKILL.md`.

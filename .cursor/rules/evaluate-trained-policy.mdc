@@ -1,0 +1,12 @@
+---
+description: Evaluate a newly trained hitter policy with the closed-loop MuJoCo qualification
+alwaysApply: false
+---
+
+# Evaluating a trained policy
+
+When the user asks to evaluate, test, or qualify a new or newly trained hitter policy, read `.cursor/skills/evaluate-trained-policy/SKILL.md` and follow it. Do this even if they never say "Gate 3".
+
+- A checkpoint is not runnable. Export first. The input is `params/deploy.yaml` plus `exported/policy.onnx` from the same export.
+- The entry is repo-root `./run_gate3.sh`. A pass is `run.json` `certification_pass: true`: runner, planner, and a legal landing. Contact count or zero falls is not a pass.
+- Do not launch `pp_gate3_rally.sh` or `pp_gate3_rally_v*.sh`. The robot serve CSV is a different path.

@@ -1,0 +1,25 @@
+---
+description: Update Cursor rules when shipped code shows a rule is stale
+alwaysApply: true
+---
+
+# Keep Cursor rules current
+
+When work shows a rule under `.cursor/rules/` is wrong or outdated, update that rule in the same change.
+
+Treat a rule as stale when shipped code contradicts it — paths, commands, DOF/obs contracts, package names, topic names, or environment pins. Docs lag the code; a doc that disagrees with both the rule and the code is not a reason to change the rule.
+
+Also, suggest the user to create new rules or skills whenever you think it would be useful.
+
+## How to update
+
+- Edit the existing `.mdc`. Add a new rule only when the fact does not belong in one that already exists.
+- Change the stale sentence; leave the rest of the rule alone.
+- Keep the same frontmatter (`alwaysApply` / `globs`) unless the scope itself changed.
+- Stay under the rule’s current length. One concern per file.
+
+## Example
+
+A rule says deploy obs is `hitter_pure` 110→31 at 100 Hz, and the runner publishes at 50 Hz. Change the rate in that rule to 50 Hz before finishing the task. A doc that still says 100 Hz does not win.
+
+Skip cosmetic rewrites and facts that are still true. Do not put session notes, TODOs, or one-off debugging into rules.
