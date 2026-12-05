@@ -29,6 +29,7 @@ from whole_body_tracking.tasks.tracking.mdp.recovery_safe_set import (
     capture_point_support_excess,
     normalized_upper_violation,
 )
+from whole_body_tracking.tasks.tracking.mdp.table_clearance import table_penetration_depth
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -1103,6 +1104,65 @@ def backhand_left_hand_clearance(
     bh = (clip_id == 1).float()                                        # backhand clip only
     _dbg_log(cmd, "bh_left_hand_clearance", barrier, bh > 0.5)
     return barrier * bh
+
+
+def table_penetration(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    body_names: tuple[str, ...] = (
+        "left_elbow_Link",
+        "right_elbow_Link",
+        "left_wrist_yaw_Link",
+        "right_wrist_yaw_Link",
+    ),
+    body_margin: float = 0.04,
+    racket_margin: float = 0.075,
+    slab_depth: float = 0.15,
+) -> torch.Tensor:
+    """PENALTY: keep the racket, hands and forearms out of the table top.
+
+    Training has NO PhysX table collider (the bounce is code-authoritative; see physical_ball.py and
+    hope_env_cfg ``pb_table_visual``), so the robot can sweep the paddle or arm through the table for
+    free and ``undesired_contacts`` never fires on it. On the real venue that is a table strike. This
+    is the reward-side barrier, same idea as ``backhand_left_hand_clearance`` for self-collision.
+
+    Returns the summed penetration depth (m) of the racket centre (inflated by ``racket_margin``,
+    the blade radius) and each ``body_names`` link origin (inflated by ``body_margin``) into the
+    table-top box ``[near_x, near_x+L] x [-W/2, W/2] x [surface_z-slab_depth, surface_z]`` in the
+    env-local frame (``vb_table_near_x`` / ``vb_table_surface_z`` from the racket command, the same
+    landmarks the virtual ball bounces on). Exactly 0 when clear, so clean strikes above the table
+    are untaxed; linear from first contact and bounded per point by the box half-extent. Active in
+    every phase (a table hit is a failure whether in windup, strike or follow-through).
+    RewTerm weight NEGATIVE. Unresolvable body names are skipped (racket term always applies).
+    """
+    cmd = _cmd(env, command_name)
+    key = tuple(body_names)
+    cache = getattr(cmd, "_table_penetration_body_ids", None)
+    if cache is None or cache[0] != key:
+        ids = []
+        for name in key:
+            found = cmd.robot.find_bodies(name, preserve_order=True)[0]
+            if len(found):
+                ids.append(int(found[0]))
+        cache = (key, torch.tensor(ids, dtype=torch.long, device=cmd.device))
+        cmd._table_penetration_body_ids = cache
+    body_ids = cache[1]
+    origins = env.scene.env_origins
+    points = [cmd.racket_pos_w.unsqueeze(1)]
+    margins = [torch.full((1,), float(racket_margin), device=cmd.device)]
+    if body_ids.numel():
+        points.append(cmd.robot.data.body_pos_w[:, body_ids])
+        margins.append(torch.full((body_ids.numel(),), float(body_margin), device=cmd.device))
+    points_env = torch.cat(points, dim=1) - origins.unsqueeze(1)          # (N, P, 3) env-local
+    depth = table_penetration_depth(
+        points_env,
+        torch.cat(margins).unsqueeze(0),
+        near_x=float(cmd.cfg.vb_table_near_x),
+        surface_z=float(cmd.cfg.vb_table_surface_z),
+        slab_depth=float(slab_depth),
+    )
+    penalty = depth.sum(dim=-1)
+    return penalty
 
 
 # ============================================================================================== #
