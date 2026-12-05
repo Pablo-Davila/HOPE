@@ -63,6 +63,7 @@ _HITTER_EPISODE_REWARDS = {
     "dynamic_support",
     "rally_ready_root_height_debt",
     "post_swing_tilt_debt",
+    "table_penetration",
 }
 
 _HITTER_LIVE_EXACT = {

@@ -84,3 +84,9 @@ def test_reference_clips_never_touch_the_table(clip):
     path = _ROOT.parent / "motions/preprocessed" / f"{clip}.npz"
     pos = torch.from_numpy(np.load(path)["body_pos_w"]).float()  # (T, bodies, 3)
     assert torch.all(_depth(pos, 0.075) == 0.0)
+
+
+def test_table_penetration_reaches_wandb_under_every_profile():
+    logging = _load("table_pen_wandb_logging", _ROOT / "source/whole_body_tracking/whole_body_tracking/utils/wandb_logging.py")
+    for profile in ("core_v1", "hitter_pingpong_v1"):
+        assert logging.wandb_metric_allowed("Episode_Reward/table_penetration", profile)
