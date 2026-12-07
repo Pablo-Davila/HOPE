@@ -140,8 +140,11 @@ _add_float_params("racket_exact_position_debt", "racket_exact_position_debt", {
 })
 _add_float_params("racket_velocity", "racket_velocity", {"tail_blend": "tail_blend"})
 _add_float_params("table_penetration", "table_penetration", {
-    "body_margin": "body_margin", "racket_margin": "racket_margin", "slab_depth": "slab_depth",
+    key: key for key in ("body_margin", "racket_margin", "leg_margin", "foot_margin", "slab_depth",
+                         "leg_inset_end", "leg_inset_side", "leg_size")
 })
+_add_bool_params("table_penetration", "table_penetration", {"legs": "table_legs"})
+INT_PARAM_SPECS["table_penetration_leg_segment_samples"] = ("table_penetration", "leg_segment_samples")
 _add_bool_params("hold_ready", "hold_ready", {"include_ang_vel": "include_ang_vel"})
 _add_bool_params("hold_upper_pose_imitation", "hold_upper_pose_imitation", {"fixed_task_reference": "fixed_task_reference"})
 _add_bool_params("foot_orientation", "foot_orientation", {"hold_gate": "hold_gate"})

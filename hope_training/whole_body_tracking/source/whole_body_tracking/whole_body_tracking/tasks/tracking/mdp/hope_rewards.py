@@ -29,7 +29,11 @@ from whole_body_tracking.tasks.tracking.mdp.recovery_safe_set import (
     capture_point_support_excess,
     normalized_upper_violation,
 )
-from whole_body_tracking.tasks.tracking.mdp.table_clearance import table_penetration_depth
+from whole_body_tracking.tasks.tracking.mdp.table_clearance import (
+    chain_point_margins,
+    sample_segments,
+    table_penetration_depth,
+)
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -1115,54 +1119,94 @@ def table_penetration(
         "left_wrist_yaw_Link",
         "right_wrist_yaw_Link",
     ),
+    leg_chains: tuple[tuple[str, ...], ...] = (
+        ("left_hip_roll_Link", "left_knee_Link", "left_ankle_roll_Link"),
+        ("right_hip_roll_Link", "right_knee_Link", "right_ankle_roll_Link"),
+    ),
     body_margin: float = 0.04,
     racket_margin: float = 0.075,
+    leg_margin: float = 0.06,
+    foot_margin: float = 0.10,
+    leg_segment_samples: int = 3,
     slab_depth: float = 0.15,
+    table_legs: bool = True,
+    leg_inset_end: float = 0.26,
+    leg_inset_side: float = 0.29,
+    leg_size: float = 0.06,
 ) -> torch.Tensor:
-    """PENALTY: keep the racket, hands and forearms out of the table top.
+    """PENALTY: keep the robot out of the table (top, apron and the four legs).
 
     Training has NO PhysX table collider (the bounce is code-authoritative; see physical_ball.py and
-    hope_env_cfg ``pb_table_visual``), so the robot can sweep the paddle or arm through the table for
-    free and ``undesired_contacts`` never fires on it. On the real venue that is a table strike. This
-    is the reward-side barrier, same idea as ``backhand_left_hand_clearance`` for self-collision.
+    hope_env_cfg ``pb_table_visual``), so the robot can pass through the table for free and
+    ``undesired_contacts`` never fires on it. On the real venue that is a table strike. This is the
+    reward-side barrier, same idea as ``backhand_left_hand_clearance`` for self-collision.
 
-    Returns the summed penetration depth (m) of the racket centre (inflated by ``racket_margin``,
-    the blade radius) and each ``body_names`` link origin (inflated by ``body_margin``) into the
-    table-top box ``[near_x, near_x+L] x [-W/2, W/2] x [surface_z-slab_depth, surface_z]`` in the
-    env-local frame (``vb_table_near_x`` / ``vb_table_surface_z`` from the racket command, the same
-    landmarks the virtual ball bounces on). Exactly 0 when clear, so clean strikes above the table
-    are untaxed; linear from first contact and bounded per point by the box half-extent. Active in
-    every phase (a table hit is a failure whether in windup, strike or follow-through).
-    RewTerm weight NEGATIVE. Unresolvable body names are skipped (racket term always applies).
+    The table is the standard venue table of ``table_clearance``: the top slab (surface + apron,
+    ``slab_depth``) plus four ``leg_size`` posts inset ``leg_inset_end`` from the near/far edges
+    and ``leg_inset_side`` from the sides, in the env-local frame of ``vb_table_near_x`` /
+    ``vb_table_surface_z``. The space under the top is free, so shins and feet may step under the
+    table for short balls as long as they miss the legs and the apron.
+
+    Query points, each inflated by its radius:
+    * racket centre (``racket_margin``, the blade radius) and the ``body_names`` arm links
+      (``body_margin``);
+    * each ``leg_chains`` hip-knee-ankle chain, at the joints plus ``leg_segment_samples`` points
+      along each link (``leg_margin``), so a shin straddling a table leg is still seen; the last
+      joint of each chain (the ankle) uses ``foot_margin`` to cover the foot.
+
+    Returns the summed penetration depth (m) over all points. Exactly 0 when clear, so clean play
+    is untaxed; linear from first contact and bounded per point. Active in every phase. RewTerm
+    weight NEGATIVE. Unresolvable body names are skipped (the racket point always applies).
     """
     cmd = _cmd(env, command_name)
-    key = tuple(body_names)
-    cache = getattr(cmd, "_table_penetration_body_ids", None)
+    device = cmd.device
+    key = (tuple(body_names), tuple(tuple(c) for c in leg_chains), int(leg_segment_samples),
+           float(body_margin), float(racket_margin), float(leg_margin), float(foot_margin))
+    cache = getattr(cmd, "_table_penetration_cache", None)
     if cache is None or cache[0] != key:
-        ids = []
-        for name in key:
+
+        def _resolve(name: str) -> int:
             found = cmd.robot.find_bodies(name, preserve_order=True)[0]
-            if len(found):
-                ids.append(int(found[0]))
-        cache = (key, torch.tensor(ids, dtype=torch.long, device=cmd.device))
-        cmd._table_penetration_body_ids = cache
-    body_ids = cache[1]
-    origins = env.scene.env_origins
+            return int(found[0]) if len(found) else -1
+
+        arm_ids = [i for i in (_resolve(n) for n in body_names) if i >= 0]
+        chains = [[_resolve(n) for n in chain] for chain in leg_chains]
+        chains = [c for c in chains if c and all(i >= 0 for i in c)]
+        if chains and len({len(c) for c in chains}) != 1:
+            raise ValueError("table_penetration leg_chains must all have the same length")
+        margins = [float(racket_margin)] + [float(body_margin)] * len(arm_ids)
+        if chains:
+            margins += chain_point_margins(
+                len(chains[0]), int(leg_segment_samples), float(leg_margin), float(foot_margin)
+            ) * len(chains)
+        cache = (
+            key,
+            torch.tensor(arm_ids, dtype=torch.long, device=device),
+            torch.tensor(chains, dtype=torch.long, device=device).reshape(len(chains), -1),
+            torch.tensor(margins, dtype=torch.float32, device=device).unsqueeze(0),
+        )
+        cmd._table_penetration_cache = cache
+    _, arm_ids, chain_ids, margins = cache
+    body_pos = cmd.robot.data.body_pos_w
     points = [cmd.racket_pos_w.unsqueeze(1)]
-    margins = [torch.full((1,), float(racket_margin), device=cmd.device)]
-    if body_ids.numel():
-        points.append(cmd.robot.data.body_pos_w[:, body_ids])
-        margins.append(torch.full((body_ids.numel(),), float(body_margin), device=cmd.device))
-    points_env = torch.cat(points, dim=1) - origins.unsqueeze(1)          # (N, P, 3) env-local
+    if arm_ids.numel():
+        points.append(body_pos[:, arm_ids])
+    if chain_ids.numel():
+        chains_w = body_pos[:, chain_ids.reshape(-1)].reshape(body_pos.shape[0], *chain_ids.shape, 3)
+        points.append(sample_segments(chains_w, int(leg_segment_samples)))
+    points_env = torch.cat(points, dim=1) - env.scene.env_origins.unsqueeze(1)   # (N, P, 3)
     depth = table_penetration_depth(
         points_env,
-        torch.cat(margins).unsqueeze(0),
+        margins,
         near_x=float(cmd.cfg.vb_table_near_x),
         surface_z=float(cmd.cfg.vb_table_surface_z),
         slab_depth=float(slab_depth),
+        legs=bool(table_legs),
+        leg_inset_end=float(leg_inset_end),
+        leg_inset_side=float(leg_inset_side),
+        leg_size=float(leg_size),
     )
-    penalty = depth.sum(dim=-1)
-    return penalty
+    return depth.sum(dim=-1)
 
 
 # ============================================================================================== #

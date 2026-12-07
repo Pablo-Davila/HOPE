@@ -1974,13 +1974,15 @@ class HitterPingPongRewardsCfg(
         params={"command_name": "racket_target", "margin": 0.075,
                 "huber_scale": 0.025, "window_s": 0.01},
     )
-    # Analytic table barrier: training has no PhysX table collider, so without this the racket and
-    # arms pass through the table for free. Zero default keeps older recipes byte-identical; the
+    # Analytic table barrier (top + apron + 4 inset legs): training has no PhysX table collider, so
+    # without this the racket, arms and legs pass through the table for free. Zero default keeps older recipes byte-identical; the
     # task YAML owns activation (table_penetration_weight).
     table_penetration = RewTerm(
         func=mdp.table_penetration, weight=0.0,
         params={"command_name": "racket_target", "body_margin": 0.04,
-                "racket_margin": 0.075, "slab_depth": 0.15},
+                "racket_margin": 0.075, "leg_margin": 0.06, "foot_margin": 0.10,
+                "leg_segment_samples": 3, "slab_depth": 0.15, "table_legs": True,
+                "leg_inset_end": 0.26, "leg_inset_side": 0.29, "leg_size": 0.06},
     )
     full_body_imitation = RewTerm(func=mdp.full_body_imitation, weight=0.0)
     full_stroke_tracking = RewTerm(func=mdp.full_stroke_tracking, weight=0.0,

@@ -177,7 +177,14 @@ rewards:
   table_penetration_weight: -10.0
   table_penetration_body_margin: 0.04
   table_penetration_racket_margin: 0.075
+  table_penetration_leg_margin: 0.06
+  table_penetration_foot_margin: 0.1
+  table_penetration_leg_segment_samples: 3
   table_penetration_slab_depth: 0.15
+  table_penetration_legs: true
+  table_penetration_leg_inset_end: 0.26
+  table_penetration_leg_inset_side: 0.29
+  table_penetration_leg_size: 0.06
   windup_x_recovery_weight: -0.4
   windup_x_recovery_x_margin: 0.02
   windup_x_recovery_x_std: 0.05
