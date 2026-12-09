@@ -33,6 +33,7 @@ from .dynamics import NJ, represent
 from .fk import Kinematics
 from .rotations import quat_exp, quat_from_yaw, quat_mul, quat_to_matrix
 from .stroke_window import projected_range_excess
+from .table_clearance import box_penetration_depth, chain_point_margins, sample_segments, table_boxes
 from .tracking import TRACK_WEIGHTS, soft_termination, termination_error, tracking_terms
 
 WBT = Path(__file__).resolve().parents[3] / "whole_body_tracking"
@@ -43,6 +44,9 @@ HEAD = (11, 16)
 TRACKED = ("pelvis_link", "left_hip_roll_Link", "left_knee_Link", "left_ankle_roll_Link", "right_hip_roll_Link",
            "right_knee_Link", "right_ankle_roll_Link", "torso_Link", "left_shoulder_roll_Link", "left_elbow_Link",
            "left_wrist_yaw_Link", "right_shoulder_roll_Link", "right_elbow_Link", "right_wrist_yaw_Link")
+TABLE_ARM_POINTS = ("left_elbow_Link", "right_elbow_Link", "left_wrist_yaw_Link", "right_wrist_yaw_Link")
+TABLE_LEG_CHAINS = (("left_hip_roll_Link", "left_knee_Link", "left_ankle_roll_Link"),
+                    ("right_hip_roll_Link", "right_knee_Link", "right_ankle_roll_Link"))
 STRIKE_FRAME, LAST_FRAME, NEXT_BALL_FRAME = 60, 139, 85
 IDLE_POS, IDLE_VEL, IDLE_TTS, HOLD_TTS = (0.465, -0.5975, 1.11), (1.925, 0.0, 0.65), 1.2, -1.58
 
@@ -566,6 +570,25 @@ class TaskCfg:
     table_keepout: float = -6.0
     table_keepout_std: float = 0.015
     blade_radius: float = 0.085
+    # Whole-body table barrier (the PPO trainer's ``table_penetration``, ported). ``table_keepout`` above only watches
+    # the blade, handle and hand below the top beyond the edge; this term also keeps the arms and legs out of the top,
+    # its apron and the four legs of the venue table (``table_clearance``), at the tape's edge and the station's
+    # lateral centre on the table (Gate3: station y -0.7625 = table centre). Query points, each inflated by its
+    # radius: racket centre, both elbows and wrists, and each hip-knee-ankle chain with ``..._leg_samples`` points per
+    # link (ankle: the foot margin). Penalty per second = weight x summed penetration depth (m): 0 when clear.
+    # On by default at the PPO trainer's weight, -10; 0 turns it off (train_ft48.sh does, to keep ft48's recipe).
+    table_penetration: float = -10.0
+    table_penetration_body_margin: float = 0.04
+    table_penetration_racket_margin: float = 0.075
+    table_penetration_leg_margin: float = 0.06
+    table_penetration_foot_margin: float = 0.10
+    table_penetration_leg_samples: int = 3
+    table_penetration_slab_depth: float = 0.15
+    table_penetration_legs: bool = True
+    table_penetration_leg_inset_end: float = 0.26
+    table_penetration_leg_inset_side: float = 0.29
+    table_penetration_leg_size: float = 0.06
+    table_penetration_center_y: float = 0.0
     # Actuator and joint-range keep-outs: what a stroke may not buy its return with (the user, 2026-11-21:
     # "不要把 reversal 等超限带回来").
     # ``torque_limit``: the PD torque the command asks for at the start of a tick, kp (q_des - q) - kd qd, as a
@@ -709,6 +732,17 @@ class FourStrokeTask:
         rim = torch.stack((torch.cos(angle), torch.zeros(8, **f32), torch.sin(angle)), -1) * cfg.blade_radius
         self.keepout_local = torch.cat((self.racket_offset[None] + rim, torch.tensor(
             [[0.060, 0.019, -0.095], [0.0, 0.0, 0.0]], **f32)))
+        # Whole-body table barrier (TaskCfg.table_penetration): link indices, per-point radii and the table boxes.
+        self.pen_arms = torch.tensor(self.kin.index(TABLE_ARM_POINTS), device=dev)
+        self.pen_chains = torch.tensor([self.kin.index(c) for c in TABLE_LEG_CHAINS], device=dev)
+        samples = cfg.table_penetration_leg_samples
+        self.pen_margin = torch.tensor(
+            [cfg.table_penetration_racket_margin] + [cfg.table_penetration_body_margin] * len(TABLE_ARM_POINTS)
+            + chain_point_margins(len(TABLE_LEG_CHAINS[0]), samples, cfg.table_penetration_leg_margin,
+                                  cfg.table_penetration_foot_margin) * len(TABLE_LEG_CHAINS), **f32)
+        self.pen_boxes = table_boxes(cfg.table_top_z, cfg.table_penetration_slab_depth, cfg.table_penetration_legs,
+                                     cfg.table_penetration_leg_inset_end, cfg.table_penetration_leg_inset_side,
+                                     cfg.table_penetration_leg_size, cfg.table_penetration_center_y).to(dev)
         # --- action contract -------------------------------------------------------------
         self.default_q = torch.tensor(a3.DEFAULT_Q, **f32)
         self.scale = torch.tensor(a3.ACTION_SCALE, **f32)
@@ -979,7 +1013,7 @@ class FourStrokeTask:
         self._m = dict(strikes=z(4), pos=z(4), comp=z(4), vb=z(4), pos_err=z(4), vel_err=z(4), normal_err=z(4),
                        short_strikes=z(4), short_comp=z(4), rush_strikes=z(4), rush_comp=z(4), table=z(4),
                        return_err=z(4), return_ok=z(4), landing_err=z(4), landing_ok=z(4), face_rate=z(4),
-                       falls=z(1), resets=z(1), torque=z(1), torque_stroke=z(1), stroke_ticks=z(1), beyond=z(1), terms={})
+                       falls=z(1), resets=z(1), penetration=z(1), penetration_depth=z(1), torque=z(1), torque_stroke=z(1), stroke_ticks=z(1), beyond=z(1), terms={})
         if cfg.retime_probability > 0:  # per (earlier, unmoved, later): strikes, hits, racket along the velocity, landing, position
             self._m["retime"] = z(5, 3)
         self._stroke_table = z(N)  # deepest table penetration since the announcement
@@ -1595,6 +1629,17 @@ class FourStrokeTask:
         over = torch.sigmoid((pts[..., 0] - edge + 0.02) / 0.01) if soft else (pts[..., 0] > edge).float()
         return (cfg.table_top_z + clearance - pts[..., 2]).clamp_min(0.0) * over
 
+    def table_penetration_depth(self, bodies, rpos, edge):
+        """Penetration (m) of the racket centre, elbows, wrists and leg chains into the table (top, apron, legs):
+        per point (B, P). ``rpos`` is the racket centre, ``edge`` (B,) the station-relative near edge per row."""
+        pos = bodies[0]
+        n = pos.shape[0]
+        chains = pos[:, self.pen_chains.reshape(-1)].reshape(n, *self.pen_chains.shape, 3)
+        pts = torch.cat((rpos[:, None], pos[:, self.pen_arms],
+                         sample_segments(chains, self.cfg.table_penetration_leg_samples)), 1)
+        shift = torch.stack((edge, torch.zeros_like(edge), torch.zeros_like(edge)), -1)
+        return box_penetration_depth(pts - shift[:, None], self.pen_margin, self.pen_boxes)
+
     def racket(self, bodies, sign):
         pos, rot, omega, vel = bodies
         R = rot[:, self.wrist]
@@ -1730,6 +1775,9 @@ class FourStrokeTask:
             terms["racket_steady"] = cfg.racket_steady * share * near * torch.exp(-face_rate.square() / cfg.racket_steady_std ** 2)
         depth = self.table_depth(bodies, cfg.table_clearance, soft=True, edge=edge)
         terms["table_keepout"] = cfg.table_keepout * (1 - torch.exp(-depth.square().sum(-1) / cfg.table_keepout_std ** 2))
+        if cfg.table_penetration != 0 or detail:
+            pen = self.table_penetration_depth(bodies, rpos, edge)
+            terms["table_penetration"] = cfg.table_penetration * pen.sum(-1)
         if s_prev is not None and q_exec is not None:
             demand = self.torque_demand(s_prev, q_exec)
             terms["torque_limit"] = cfg.torque_limit * torch.where(tape["family"] >= 2, cfg.torque_limit_step, 1.0) * (
@@ -1750,6 +1798,7 @@ class FourStrokeTask:
         info = dict(terms=terms, racket_pos_err=(rpos - tape["tpos"]).norm(dim=-1),
                     racket_along=((rpos - tape["tpos"]) * tnormal).sum(-1),  # signed, along the commanded velocity: < 0 = late
                     table_depth=self.table_depth(bodies, edge=edge).amax(-1),
+                    table_penetration=pen.amax(-1),
                     racket_vel_err=(rvel - tvel).norm(dim=-1), racket_cos=cos, racket_approach=(rvel * rnormal).sum(-1),
                     return_err=out_err.sqrt(), landing_err=land_err.sqrt(), face_rate=face_rate,
                     torque_ratio=demand.amax(-1),
@@ -1826,6 +1875,8 @@ class FourStrokeTask:
         m["torque_stroke"] += ((info["torque_ratio"] >= 1.0) & swinging).float().sum()
         m["stroke_ticks"] += swinging.float().sum()
         m["beyond"] += (info["range_excess"] > 0.002).float().sum()
+        m["penetration"] += (info["table_penetration"] > 0.0).float().sum()
+        m["penetration_depth"] += info["table_penetration"].sum()
         for k, v in info["terms"].items():
             m["terms"][k] = m["terms"].get(k, 0.0) + v.mean()
         m["steps"] = m.get("steps", 0) + 1
@@ -1855,6 +1906,8 @@ class FourStrokeTask:
         out["task/torque_at_limit_tick_rate"] = m["torque"].sum() / ticks  # ticks whose command asked a motor for its limit or more
         out["task/torque_at_limit_stroke_tick_rate"] = m["torque_stroke"].sum() / m["stroke_ticks"].sum().clamp_min(1)
         out["task/joint_beyond_range_tick_rate"] = m["beyond"].sum() / ticks  # ticks with a joint over 2 mrad beyond its hard range
+        out["task/table_penetration_tick_rate"] = m["penetration"].sum() / ticks  # ticks with any body point inside the table
+        out["task/table_penetration_depth_m"] = m["penetration_depth"].sum() / ticks  # mean deepest point per tick
         out["task/short_notice_strikes"] = m["short_strikes"].sum()
         out["task/short_notice_hit_rate"] = m["short_comp"].sum() / m["short_strikes"].sum().clamp_min(1)
         out["task/rush_strikes"] = m["rush_strikes"].sum()
@@ -1882,7 +1935,7 @@ class FourStrokeTask:
         out.update({f"reward/{k}": v / steps for k, v in m["terms"].items()})
         for key in ("strikes", "pos", "comp", "vb", "pos_err", "vel_err", "normal_err", "short_strikes",
                     "short_comp", "rush_strikes", "rush_comp", "return_err", "return_ok", "landing_err", "landing_ok", "face_rate", "table", "falls", "resets",
-                    "torque", "torque_stroke", "stroke_ticks", "beyond"):
+                    "torque", "torque_stroke", "stroke_ticks", "beyond", "penetration", "penetration_depth"):
             m[key].zero_()
         m["terms"], m["steps"] = {}, 0
         return out
