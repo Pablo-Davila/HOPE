@@ -576,8 +576,8 @@ class TaskCfg:
     # lateral centre on the table (Gate3: station y -0.7625 = table centre). Query points, each inflated by its
     # radius: racket centre, both elbows and wrists, and each hip-knee-ankle chain with ``..._leg_samples`` points per
     # link (ankle: the foot margin). Penalty per second = weight x summed penetration depth (m): 0 when clear.
-    # 0 (default) leaves the released recipe unchanged; -10 is the PPO trainer's weight.
-    table_penetration: float = 0.0
+    # On by default at the PPO trainer's weight, -10; 0 turns it off (train_ft48.sh does, to keep ft48's recipe).
+    table_penetration: float = -10.0
     table_penetration_body_margin: float = 0.04
     table_penetration_racket_margin: float = 0.075
     table_penetration_leg_margin: float = 0.06

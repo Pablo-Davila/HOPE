@@ -118,9 +118,12 @@ def test_reference_clips_clear_the_table():
         assert torch.all(pen == 0.0), FAMILIES[f]
 
 
-def test_term_is_off_by_default_and_penalises_a_robot_walked_into_the_table():
+def test_term_is_on_by_default_and_penalises_a_robot_walked_into_the_table():
     a = torch.zeros(8, 31)
-    off = _task()
+    from supermimic_hope.core.task import TaskCfg
+
+    assert TaskCfg().table_penetration == -10.0
+    off = _task(table_penetration=0.0)
     tape = off.tape()
     s = tape["ref"].clone()
     s[:, 0] += 0.75  # 17 cm past the near edge: thighs and shins inside the apron

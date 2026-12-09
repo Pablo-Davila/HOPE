@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # A/B of the whole-body table barrier (TaskCfg.table_penetration).
 #
-#   ./train_table_ab.sh off            # arm A: baseline, the barrier's weight 0
-#   ./train_table_ab.sh on             # arm B: the barrier at the PPO trainer's weight, -10
+#   ./train_table_ab.sh off            # arm A: baseline, the barrier's weight set to 0 explicitly
+#   ./train_table_ab.sh on             # arm B: the barrier at -10 (the TaskCfg default), set explicitly
 #   ./train_table_ab.sh on max_iterations=20 save_interval=10   # extra key=value settings apply to the arm
 #
 # Both arms are the released ft48 recipe (train_ft48.sh: num_envs 4096, batch 2048; peaks at about 9.8 GB, so it

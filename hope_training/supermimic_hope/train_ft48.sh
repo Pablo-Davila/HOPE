@@ -9,6 +9,8 @@
 # Arguments are appended, so they override the recipe. Pick the GPU with CUDA_VISIBLE_DEVICES and the interpreter
 # with SUPERMIMIC_PYTHON (default: python). max_iterations is the total, counted from the resumed checkpoint's
 # own iteration, not the number of iterations to add.
+# Not part of ft48: the whole-body table barrier (task.table_penetration, -10) is on by default; pass
+# task.table_penetration=0.0 to train exactly as ft48 was.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 exec "${SUPERMIMIC_PYTHON:-python}" train.py \

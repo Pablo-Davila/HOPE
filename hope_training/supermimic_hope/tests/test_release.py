@@ -37,6 +37,7 @@ def test_training_script_gives_the_settings_of_the_released_run():
     got = dict(flatten(asdict(apply_overrides(TrainCfg(), args))))
     want = dict(flatten(RELEASE))
     assert got["task.direct_rate_zero_at_limit"] is False  # newer than ft48; False is how it was trained
+    assert got["task.table_penetration"] == -10.0  # newer than ft48, which was trained without it; on by default
     assert {k: got[k] for k in want if k not in RUN_ONLY} == {k: v for k, v in want.items() if k not in RUN_ONLY}
 
 
