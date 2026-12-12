@@ -194,6 +194,17 @@ Any setting can be added as `key=value`, and yours override the recipe. Lists us
 Output goes to `logs/supermimic/<time>_<run_name>/`: `config.json`, `metrics.jsonl`, `physics_receipt.json`,
 `tensorboard/`, and `model_<N>.pt` every 1000 iterations.
 
+To also send the metrics to Weights & Biases, as the Isaac PPO runs do with `logger=wandb`, add `logger=wandb`
+(`wandb login` once on the machine). Every row written to `metrics.jsonl` and TensorBoard goes to W&B at the same
+iteration, and the full settings become the run's config. The run is named after the output folder. The project is
+`hope_supermimic` (`wandb_project=...` or `WANDB_PROJECT` to change it). The entity is `wandb_entity=...`, else
+`WANDB_USERNAME` / `WANDB_ENTITY`. `wandb_group=...` and `"wandb_tags=[\"a\",\"b\"]"` are optional. The run's id and
+URL are written to `wandb_run.json`. Checkpoints stay local. A resumed run starts a new W&B run.
+
+```bash
+CUDA_VISIBLE_DEVICES=0 ./train_table_ab.sh on logger=wandb wandb_group=table_ab
+```
+
 ### 3.3 The recipe
 
 `train_ft48.sh` changes these settings from the defaults:
