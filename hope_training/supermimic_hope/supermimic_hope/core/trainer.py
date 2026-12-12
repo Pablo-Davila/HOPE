@@ -19,6 +19,7 @@ from .nets import Actor, Critic
 from .replay import Tape
 from .sim import SimCfg, WarpSim
 from .task import FourStrokeTask, TaskCfg
+from .wandb_logging import make_logger
 
 
 @dataclass
@@ -52,6 +53,14 @@ class TrainCfg:
     # Polyak average of the actor weights per policy update, saved as ``actor_ema``. Consecutive
     # iterates swing by tens of points of hit rate; the average is what evaluate/export use.
     ema_decay: float = 0.99
+    # Remote logging, as the Isaac PPO runner's ``logger``: "tensorboard" (metrics.jsonl + TensorBoard only) or
+    # "wandb" (the same rows also go to Weights & Biases; the run is named after the log directory). The project
+    # can be overridden with WANDB_PROJECT, the entity defaults to WANDB_USERNAME / WANDB_ENTITY.
+    logger: str = "tensorboard"
+    wandb_project: str = "hope_supermimic"
+    wandb_entity: str | None = None
+    wandb_group: str | None = None
+    wandb_tags: tuple[str, ...] = ()
     learn: LearnCfg = field(default_factory=LearnCfg)
     sim: SimCfg = field(default_factory=SimCfg)
     task: TaskCfg = field(default_factory=TaskCfg)
@@ -201,53 +210,63 @@ class Trainer:
             writer = SummaryWriter(str(out / "tensorboard"))
         except Exception:  # noqa: BLE001 -- logging to metrics.jsonl still works
             pass
-        if self.steps == 0:
-            self.collect(cfg.warmup_steps)
-        debt = 0.0
-        t_last, it_last = time.perf_counter(), self.iteration
-        with (out / "metrics.jsonl").open("a") as log:
-            while self.iteration < cfg.max_iterations:
-                it = self.iteration
-                lr = cosine_lr(cfg.learn.lr, it, cfg.lr_decay_iters)
-                self.pi.set_lr(lr, self.wm)
-                debt += 1.0 / cfg.utd
-                n = int(debt)
-                debt -= n
-                t0 = self._clock()
-                metrics = self.collect(n)
-                t1 = self._clock()
-                metrics.update(self.wm.update(self.wm_batch()))
-                t2 = self._clock()
-                if it >= cfg.wm_only_iterations and it >= self.resumed_at + cfg.wm_refit_iterations:
-                    metrics.update(self.pi.update(self.policy_batch()))
-                    self._update_ema()
-                t3 = self._clock()
-                if cfg.profile:
-                    metrics.update({"time/collect_s": t1 - t0, "time/world_model_s": t2 - t1, "time/policy_s": t3 - t2})
-                self.iteration += 1
-                if it % cfg.log_interval == 0:
-                    metrics.update(self.wm.validate({k: v[0] for k, v in self.wm_batch(1).items()}))
-                    metrics.update(self.task.metrics())
-                    torch.cuda.synchronize()
-                    now = time.perf_counter()
-                    row = {k: (float(v) if torch.is_tensor(v) else v) for k, v in metrics.items()}
-                    row.update(iteration=it, env_steps=self.steps, lr=lr,
-                               it_per_s=(self.iteration - it_last) / max(now - t_last, 1e-9))
-                    t_last, it_last = now, self.iteration
-                    row = {k: (v if not isinstance(v, float) or math.isfinite(v) else None) for k, v in row.items()}
-                    log.write(json.dumps(row) + "\n")
-                    log.flush()
-                    if writer is not None:
-                        for k, v in row.items():
-                            if isinstance(v, (int, float)):
-                                writer.add_scalar(k, v, it)
-                    keys = ("iteration", "it_per_s", "collect/reward_per_s", "collect/termination_per_step",
-                            "wm/loss", "policy/imagined_reward_per_s", "task/hit_rate",
-                            "task/torque_at_limit_stroke_tick_rate", "task/joint_beyond_range_tick_rate",
-                            "time/collect_s", "time/world_model_s", "time/policy_s")
-                    print("[supermimic] " + " ".join(f"{k}={row[k]:.4g}" for k in keys if row.get(k) is not None), flush=True)
-                if self.iteration % cfg.save_interval == 0 or self.iteration == cfg.max_iterations:
-                    self.save(out / f"model_{self.iteration}.pt")
+        cfg_dict = asdict(cfg)
+        wb = make_logger(cfg, cfg_dict, out)  # before any simulation: a bad key or login fails at once
+        failed = True
+        try:
+            if self.steps == 0:
+                self.collect(cfg.warmup_steps)
+            debt = 0.0
+            t_last, it_last = time.perf_counter(), self.iteration
+            with (out / "metrics.jsonl").open("a") as log:
+                while self.iteration < cfg.max_iterations:
+                    it = self.iteration
+                    lr = cosine_lr(cfg.learn.lr, it, cfg.lr_decay_iters)
+                    self.pi.set_lr(lr, self.wm)
+                    debt += 1.0 / cfg.utd
+                    n = int(debt)
+                    debt -= n
+                    t0 = self._clock()
+                    metrics = self.collect(n)
+                    t1 = self._clock()
+                    metrics.update(self.wm.update(self.wm_batch()))
+                    t2 = self._clock()
+                    if it >= cfg.wm_only_iterations and it >= self.resumed_at + cfg.wm_refit_iterations:
+                        metrics.update(self.pi.update(self.policy_batch()))
+                        self._update_ema()
+                    t3 = self._clock()
+                    if cfg.profile:
+                        metrics.update({"time/collect_s": t1 - t0, "time/world_model_s": t2 - t1, "time/policy_s": t3 - t2})
+                    self.iteration += 1
+                    if it % cfg.log_interval == 0:
+                        metrics.update(self.wm.validate({k: v[0] for k, v in self.wm_batch(1).items()}))
+                        metrics.update(self.task.metrics())
+                        torch.cuda.synchronize()
+                        now = time.perf_counter()
+                        row = {k: (float(v) if torch.is_tensor(v) else v) for k, v in metrics.items()}
+                        row.update(iteration=it, env_steps=self.steps, lr=lr,
+                                   it_per_s=(self.iteration - it_last) / max(now - t_last, 1e-9))
+                        t_last, it_last = now, self.iteration
+                        row = {k: (v if not isinstance(v, float) or math.isfinite(v) else None) for k, v in row.items()}
+                        log.write(json.dumps(row) + "\n")
+                        log.flush()
+                        if writer is not None:
+                            for k, v in row.items():
+                                if isinstance(v, (int, float)):
+                                    writer.add_scalar(k, v, it)
+                        if wb is not None:
+                            wb.log(row, it)
+                        keys = ("iteration", "it_per_s", "collect/reward_per_s", "collect/termination_per_step",
+                                "wm/loss", "policy/imagined_reward_per_s", "task/hit_rate",
+                                "task/torque_at_limit_stroke_tick_rate", "task/joint_beyond_range_tick_rate",
+                                "time/collect_s", "time/world_model_s", "time/policy_s")
+                        print("[supermimic] " + " ".join(f"{k}={row[k]:.4g}" for k in keys if row.get(k) is not None), flush=True)
+                    if self.iteration % cfg.save_interval == 0 or self.iteration == cfg.max_iterations:
+                        self.save(out / f"model_{self.iteration}.pt")
+            failed = False
+        finally:
+            if wb is not None:
+                wb.finish(failed)
         if writer is not None:
             writer.close()
         return out
